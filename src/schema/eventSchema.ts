@@ -3,8 +3,8 @@
  *
  * Source of truth: `core/schemas/event-schema.yaml` (symlinked as
  * `~/.claude/event-schema.yaml`). This file mirrors ONLY the event types this
- * package writes or correlates against — 13 of the 40+ types in the canonical
- * schema.
+ * package writes or correlates against, including context snapshots and
+ * compaction lifecycle events.
  *
  * Why vendored instead of parsed at runtime (TDD F-007 §Rationale):
  * Alpine ASG instances and CI have no `core` checkout, so a runtime YAML read
@@ -20,18 +20,14 @@
  * Contract version of the canonical schema document.
  *
  * NOTE the two conventions in play, verified against the live bus:
- *   - `core/schemas/event-schema.yaml` declares `version: "2.14"` (document)
- *   - `emit_jsonl` writes `"schema_version":"2"` on every event, and all
- *     2,829 events currently on the bus use `"2"` (major only)
- *   - pi-telemetry v1.0 shipped emitting `"2.14"`
- *
- * Both are therefore valid in the wild. Validation compares MAJOR versions so
- * a minor bump (2.14 -> 2.15, which only ever adds optional fields) does not
- * invalidate every historical event or every fish-emitted event.
+ *   - `core/schemas/event-schema.yaml` declares the full document version.
+ *   - Some producers write the major version only; Pi writes this pinned
+ *     minor version. Both validate because compatibility checks compare majors.
+ *   - Additive minor revisions do not invalidate historical events.
  */
-export const SCHEMA_VERSION = "2.17";
+export const SCHEMA_VERSION = "2.18";
 
-/** Major component of a schema version string: "2.14" -> "2", "2" -> "2". */
+/** Major component of a schema version string: "2.18" -> "2". */
 export function majorVersion(v: string): string {
 	return v.split(".")[0];
 }
@@ -213,6 +209,34 @@ export const EVENT_RULES: Record<string, EventRule> = {
 		},
 	},
 
+	// ── Pi context observability (claude_code) ──
+	context_snapshot: {
+		layer: "claude_code",
+		metadata: {
+			turn_index: { kind: "number" },
+			provider: { kind: "string_or_null" },
+			model: { kind: "string_or_null" },
+			context_tokens: { kind: "number_or_null" },
+			context_window_tokens: { kind: "number_or_null" },
+			utilization_pct: { kind: "number_or_null" },
+			codemode_enabled: { kind: "boolean_or_null" },
+			codemode_calls_session_total: { kind: "number" },
+		},
+	},
+	context_compaction: {
+		layer: "claude_code",
+		metadata: {
+			phase: { kind: "string", enum: ["start", "success", "failed"] },
+			reason: { kind: "string", enum: ["manual", "threshold", "overflow"] },
+			tokens_before: { kind: "number_or_null" },
+			tokens_after: { kind: "number_or_null" },
+			will_retry: { kind: "boolean" },
+			aborted: { kind: "boolean_or_null" },
+			from_extension: { kind: "boolean_or_null" },
+			operation_id: { kind: "string_or_null" },
+		},
+	},
+
 	// ── Tool + session lifecycle (claude_code) ──
 	tool_use: {
 		layer: "claude_code",
@@ -254,6 +278,7 @@ export const EVENT_RULES: Record<string, EventRule> = {
 			output_tokens: { kind: "number" },
 			total_tokens: { kind: "number" },
 			turns: { kind: "number" },
+			codemode_calls: { kind: "number", required: false },
 			signal_source: { kind: "string" },
 			// F2 (model-attribution-gap POMO, 2026-11-18): present and `true`
 			// only when total_tokens > 0 and model_distribution is empty.

@@ -30,7 +30,13 @@ import { dirname, join } from "node:path";
 
 import type {
 	AgentEndEvent,
+	ExtensionAPI,
+	ExtensionContext,
 	ExtensionEvent,
+	SessionBeforeCompactEvent,
+	SessionCompactEvent,
+	SessionCompactFailedEvent,
+	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 
 // `ModelSelectEvent` itself is not re-exported from the package's public
@@ -75,8 +81,49 @@ function assertAgentEndShape(e: AgentEndEvent): void {
 
 // Referenced so the functions above are not flagged as unused by strict mode;
 // their value is the compile-time check itself, not runtime behavior.
+function assertContextAndCompactionApi(
+	pi: ExtensionAPI,
+	event: TurnEndEvent,
+	ctx: ExtensionContext,
+	before: SessionBeforeCompactEvent,
+	success: SessionCompactEvent,
+	failed: SessionCompactFailedEvent,
+): void {
+	const usage = ctx.getContextUsage();
+	const _turnIndex: number = event.turnIndex;
+	const _contextTokens: number | null | undefined = usage?.tokens;
+	const _contextWindow: number | undefined = usage?.contextWindow;
+	const _provider: string | undefined = ctx.model?.provider;
+	const _model: string | undefined = ctx.model?.id;
+	const _reason: SessionBeforeCompactEvent["reason"] = before.reason;
+	const _tokensBefore: number = before.preparation.tokensBefore;
+	const _retryBefore: boolean = before.willRetry;
+	const _successReason: SessionCompactEvent["reason"] = success.reason;
+	const _entryTokensBefore: number = success.compactionEntry.tokensBefore;
+	const _failedReason: SessionCompactFailedEvent["reason"] = failed.reason;
+	const _aborted: boolean = failed.aborted;
+	void [_turnIndex, _contextTokens, _contextWindow, _provider, _model,
+		_reason, _tokensBefore, _retryBefore, _successReason,
+		_entryTokensBefore, _failedReason, _aborted];
+
+	pi.on("turn_end", (turn, context) => {
+		const _tokens: number | null | undefined = context.getContextUsage()?.tokens;
+		void [turn.turnIndex, _tokens];
+	});
+	pi.on("session_before_compact", (compact, context) => {
+		void [compact.reason, compact.preparation.tokensBefore, compact.willRetry, context.cwd];
+	});
+	pi.on("session_compact", (compact, context) => {
+		void [compact.reason, compact.compactionEntry.tokensBefore, compact.fromExtension, context.cwd];
+	});
+	pi.on("session_compact_failed", (compact, context) => {
+		void [compact.reason, compact.aborted, compact.fromExtension, context.cwd];
+	});
+}
+
 void assertModelSelectShape;
 void assertAgentEndShape;
+void assertContextAndCompactionApi;
 
 // --- Runtime version-drift check ---------------------------------------------
 
