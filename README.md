@@ -17,6 +17,10 @@ Hooks into Pi's extension lifecycle to emit events matching the canonical automa
 | `session_start` | `agent_lifecycle` (`agent_start`), `task_boundary` (`claim` or `handoff`) |
 | `tool_call` | `tool_use`, `agent_lifecycle` (`tool_execution_start`) |
 | `tool_result` | `tool_result` or `tool_failure`, `agent_lifecycle` (`tool_execution_end`) |
+| `turn_end` | `context_snapshot` |
+| `session_before_compact` | `context_compaction` (`start`) |
+| `session_compact` | `context_compaction` (`success`) |
+| `session_compact_failed` | `context_compaction` (`failed`) |
 | `agent_end` | `prompt_submit`, `agent_lifecycle` (`agent_end`) |
 | `model_select` | `model_routing_decision`, `agent_lifecycle` (`model_select`) |
 | `session_shutdown` | `layer_routing_decision`, `task_boundary` (`release` or `suspend`), `session_summary` |
@@ -64,11 +68,15 @@ All events carry `harness: "pi"` and `agent_runtime: "pi-coding-agent"` to disti
 
 Events append to `~/.automation-metrics/events/YYYY-MM-DD.jsonl`.
 
+Context snapshots use Pi's own `ctx.getContextUsage()` estimate and contain no prompt or tool content. Values remain null when Pi cannot provide a trustworthy estimate, including immediately after compaction. Pi's public `ExtensionContext` does not expose effective active-tool availability, so `codemode_enabled` is emitted as null. Actual `codemode` tool calls are counted in each snapshot and session summary.
+
+Compaction events record start and terminal outcomes. Pi does not provide a stable identity shared by failed-compaction events, so `operation_id` is null and consumers should not pair events by guesswork.
+
 ## Schema version and compatibility
 
-`src/schema/eventSchema.ts` is a vendored **2.14 snapshot** of the canonical schema, covering only the 13 event types this package writes or correlates against. Validation compares the **major** version, so emission stays forward-compatible across all of 2.x: a minor bump does not invalidate historical events or fish-emitted events carrying `schema_version: "2"`.
+`src/schema/eventSchema.ts` vendors the event contracts this package emits. This release updates the snapshot to **2.18** with `context_snapshot` and `context_compaction`. Validation compares the **major** version, so emission remains compatible across 2.x.
 
-The canonical `core/schemas/event-schema.yaml` is currently **v2.16**. Releases 2.15 and 2.16 only added new event types owned by other producers (chain-eval, agora, and legacy emitters); none of this package's 13 event types changed and no required common field was added, so the 2.14 pin remains accurate for this scope. `test/schema/parity.test.ts` checks the vendored snapshot against the canonical document when a `core` checkout is present.
+The canonical `core/schemas/event-schema.yaml` is **v2.18**. `test/schema/parity.test.ts` checks that vendored event types and layers exist in the canonical schema.
 
 ## Herdr pane footer
 

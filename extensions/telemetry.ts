@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -303,6 +303,7 @@ export interface SessionState {
 	 * derived path and the model_select hook's confirming write.
 	 */
 	seenModelTurnKeys: Set<string>;
+	codemodeCalls: number;
 	promptCount: number;
 	turns: number;
 	droppedEvents: number;
@@ -341,6 +342,7 @@ export function freshState(): SessionState {
 		toolDistribution: {},
 		modelDistribution: {},
 		seenModelTurnKeys: new Set<string>(),
+		codemodeCalls: 0,
 		promptCount: 0,
 		turns: 0,
 		droppedEvents: 0,
@@ -841,6 +843,7 @@ export function summaryMetadata(
 			model_distribution: state.modelDistribution,
 			prompt_count: state.promptCount,
 			turns: state.turns,
+			codemode_calls: state.codemodeCalls,
 			signal_source: "pi_extension",
 			// Schema-drift visibility: a nonzero count means this package
 			// produced events its own vendored snapshot rejected.
@@ -924,9 +927,9 @@ export default function (pi: ExtensionAPI) {
 	 */
 	function guard(
 		name: string,
-		handler: (event: any, ctx: unknown) => Promise<void> | void,
+		handler: (event: any, ctx: ExtensionContext) => Promise<void> | void,
 	) {
-		return async (event: any, ctx: unknown) => {
+		return async (event: any, ctx: ExtensionContext) => {
 			try {
 				await handler(event ?? {}, ctx);
 			} catch {
@@ -1046,6 +1049,82 @@ export default function (pi: ExtensionAPI) {
 		}
 	}));
 
+	pi.on("turn_end", guard("turn_end", async (event, ctx) => {
+		const usage = ctx.getContextUsage();
+		const model = ctx.model;
+		send({
+			...commonFields(),
+			event_type: "context_snapshot",
+			command: "turn_end",
+			metadata: {
+				turn_index: event.turnIndex,
+				provider: model?.provider ?? null,
+				model: model?.id ?? null,
+				context_tokens: usage?.tokens ?? null,
+				context_window_tokens: usage?.contextWindow ?? null,
+				utilization_pct: usage?.percent ?? null,
+				// ExtensionContext does not expose the effective active tool list.
+				// Do not substitute a global default for session-level truth.
+				codemode_enabled: null,
+				codemode_calls_session_total: state.codemodeCalls,
+			},
+		});
+	}));
+
+	pi.on("session_before_compact", guard("session_before_compact", async (event, ctx) => {
+		send({
+			...commonFields(),
+			event_type: "context_compaction",
+			command: "start",
+			metadata: {
+				phase: "start",
+				reason: event.reason,
+				tokens_before: event.preparation.tokensBefore,
+				tokens_after: null,
+				will_retry: event.willRetry,
+				aborted: null,
+				from_extension: null,
+				operation_id: null,
+			},
+		});
+	}));
+
+	pi.on("session_compact", guard("session_compact", async (event, ctx) => {
+		send({
+			...commonFields(),
+			event_type: "context_compaction",
+			command: "success",
+			metadata: {
+				phase: "success",
+				reason: event.reason,
+				tokens_before: event.compactionEntry.tokensBefore,
+				tokens_after: ctx.getContextUsage()?.tokens ?? null,
+				will_retry: event.willRetry,
+				aborted: false,
+				from_extension: event.fromExtension,
+				operation_id: null,
+			},
+		});
+	}));
+
+	pi.on("session_compact_failed", guard("session_compact_failed", async (event, ctx) => {
+		send({
+			...commonFields(),
+			event_type: "context_compaction",
+			command: "failed",
+			metadata: {
+				phase: "failed",
+				reason: event.reason,
+				tokens_before: null,
+				tokens_after: null,
+				will_retry: event.willRetry,
+				aborted: event.aborted,
+				from_extension: event.fromExtension,
+				operation_id: null,
+			},
+		});
+	}));
+
 	pi.on("tool_call", guard("tool_call", async (event, ctx) => {
 		const toolName = event.toolName;
 		const fw =
@@ -1089,6 +1168,7 @@ export default function (pi: ExtensionAPI) {
 		// Enrichment signals derived from the invocation itself.
 		if (typeof toolName === "string") {
 			const lower = toolName.toLowerCase();
+			if (lower === "codemode") state.codemodeCalls++;
 			if (lower === "task" || lower === "agent") state.usesTaskAgent = true;
 			if (lower.startsWith("mcp__") || lower.includes("mcp"))
 				state.usesMcp = true;

@@ -30,6 +30,7 @@ import telemetry, {
 	type SessionState,
 } from "../extensions/telemetry.ts";
 
+import { validateEvent } from "../src/schema/validate.ts";
 import {
 	assistantMessage,
 	bashToolCall,
@@ -95,8 +96,12 @@ function mountExtension() {
 		},
 	};
 	telemetry(pi as never);
-	return async (event: string, payload: unknown = {}) => {
-		for (const h of handlers.get(event) ?? []) await h(payload, {});
+	return async (
+		event: string,
+		payload: unknown = {},
+		ctx: Record<string, unknown> = {},
+	) => {
+		for (const h of handlers.get(event) ?? []) await h(payload, ctx);
 	};
 }
 
@@ -396,6 +401,66 @@ describe("F10 prompt events", () => {
 		await fire("session_start");
 		await fire("agent_end", { messages: [assistantMessage({ input: 10 })] });
 		expect(eventsOfType("prompt_submit")).toHaveLength(0);
+	});
+});
+
+describe("context and compaction telemetry", () => {
+	it("emits one privacy-safe context snapshot with nullable estimates", async () => {
+		const fire = mountExtension();
+		await fire("session_start");
+		await fire("turn_end", { turnIndex: 3 }, {
+			model: { provider: "anthropic", id: "claude-sonnet-5-5" },
+			getContextUsage: () => ({ tokens: null, contextWindow: 200000, percent: null }),
+		});
+
+		const [snapshot] = eventsOfType("context_snapshot");
+		expect(snapshot.metadata).toMatchObject({
+			turn_index: 3,
+			provider: "anthropic",
+			model: "claude-sonnet-5-5",
+			context_tokens: null,
+			context_window_tokens: 200000,
+			utilization_pct: null,
+			codemode_enabled: null,
+			codemode_calls_session_total: 0,
+		});
+		expect(validateEvent(snapshot).valid).toBe(true);
+		expect(JSON.stringify(snapshot)).not.toMatch(/prompt|tool output/i);
+	});
+
+	it("counts actual codemode tool calls without inferring availability", async () => {
+		const fire = mountExtension();
+		await fire("session_start");
+		await fire("tool_call", { toolName: "codemode", toolCallId: "cm-1", input: {} });
+		await fire("turn_end", { turnIndex: 0 }, {
+			getContextUsage: () => ({ tokens: 100, contextWindow: 1000, percent: 10 }),
+		});
+		await fire("session_shutdown");
+
+		expect(eventsOfType("context_snapshot")[0].metadata).toMatchObject({
+			codemode_enabled: null,
+			codemode_calls_session_total: 1,
+		});
+		expect(eventsOfType("session_summary")[0].metadata.codemode_calls).toBe(1);
+	});
+
+	it.each([
+		{ hook: "session_before_compact", phase: "start", payload: { reason: "overflow", willRetry: true, preparation: { tokensBefore: 199000 } } },
+		{ hook: "session_compact", phase: "success", payload: { reason: "threshold", willRetry: false, fromExtension: false, compactionEntry: { tokensBefore: 180000 } } },
+		{ hook: "session_compact_failed", phase: "failed", payload: { reason: "manual", willRetry: false, aborted: true, fromExtension: false } },
+	])("records $phase compaction with reason and retry status", async ({ hook, phase, payload }) => {
+		const fire = mountExtension();
+		await fire("session_start");
+		await fire(hook, payload, {
+			getContextUsage: () => ({ tokens: 50000, contextWindow: 200000, percent: 25 }),
+		});
+
+		const [event] = eventsOfType("context_compaction");
+		expect(event.metadata.phase).toBe(phase);
+		expect(event.metadata.reason).toBe(payload.reason);
+		expect(event.metadata.will_retry).toBe(payload.willRetry);
+		expect(event.metadata.operation_id).toBeNull();
+		expect(validateEvent(event).valid).toBe(true);
 	});
 });
 

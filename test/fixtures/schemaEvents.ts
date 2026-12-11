@@ -71,6 +71,38 @@ export const VALID_EVENTS: Record<string, Record<string, unknown>> = {
 		},
 	}),
 
+	context_snapshot: envelope({
+		event_type: "context_snapshot",
+		command: "turn_end",
+		layer: "claude_code",
+		metadata: {
+			turn_index: 4,
+			provider: "anthropic",
+			model: "claude-sonnet-5-5",
+			context_tokens: 90000,
+			context_window_tokens: 200000,
+			utilization_pct: 45,
+			codemode_enabled: null,
+			codemode_calls_session_total: 2,
+		},
+	}),
+
+	context_compaction: envelope({
+		event_type: "context_compaction",
+		command: "success",
+		layer: "claude_code",
+		metadata: {
+			phase: "success",
+			reason: "threshold",
+			tokens_before: 185000,
+			tokens_after: null,
+			will_retry: false,
+			aborted: false,
+			from_extension: false,
+			operation_id: null,
+		},
+	}),
+
 	tool_use: envelope({
 		event_type: "tool_use",
 		command: "tool_use",
@@ -122,6 +154,7 @@ export const VALID_EVENTS: Record<string, Record<string, unknown>> = {
 			output_tokens: 450,
 			total_tokens: 1650,
 			turns: 2,
+			codemode_calls: 2,
 			signal_source: "pi_extension",
 		},
 	}),
