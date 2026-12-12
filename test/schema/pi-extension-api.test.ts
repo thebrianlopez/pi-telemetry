@@ -130,7 +130,7 @@ void assertContextAndCompactionApi;
 /** Bump deliberately, only after manually reviewing the new version's
  *  changelog/type declarations for breaking changes to the fields this
  *  extension depends on. */
-const PINNED_LAST_VERIFIED_VERSION = "1.9.1";
+const PINNED_LAST_VERIFIED_VERSION = "1.10.0";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
