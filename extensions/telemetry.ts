@@ -967,6 +967,7 @@ export default function (pi: ExtensionAPI) {
 	function lifecycle(
 		piEventType: string,
 		tool: ToolRef | null = null,
+		extra: Record<string, unknown> | null = null,
 	): void {
 		if (!shouldEmitLifecycle(piEventType)) return;
 		send({
@@ -987,6 +988,7 @@ export default function (pi: ExtensionAPI) {
 				...(tool
 					? { tool_name: tool.toolName, tool_use_id: tool.toolUseId }
 					: {}),
+				...(extra ?? {}),
 			},
 		});
 	}
@@ -1037,7 +1039,16 @@ export default function (pi: ExtensionAPI) {
 		// filesystem and must not be touched from the hot tool path.
 		state.task = resolveTaskContext({ cwd: state.cwd });
 
-		lifecycle("agent_start");
+		// `process.uptime()` measures from Node process launch, which for the
+		// `pi` CLI covers exactly the startup cost under investigation:
+		// argument parsing, settings load, extension/MCP discovery and import,
+		// and runtime creation, up through this hook firing. It is an extra,
+		// undeclared metadata field - the canonical schema does not list it,
+		// but per the note above, extras validate and this package's own
+		// completeness is asserted separately (RG-1), not by the validator.
+		lifecycle("agent_start", null, {
+			startup_duration_ms: Math.round(process.uptime() * 1000),
+		});
 
 		// An inbound from_harness means another harness owned this task and is
 		// handing it over; otherwise Pi is claiming it fresh.

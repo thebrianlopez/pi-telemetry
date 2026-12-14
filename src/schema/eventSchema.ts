@@ -25,7 +25,7 @@
  *     minor version. Both validate because compatibility checks compare majors.
  *   - Additive minor revisions do not invalidate historical events.
  */
-export const SCHEMA_VERSION = "2.18";
+export const SCHEMA_VERSION = "2.19";
 
 /** Major component of a schema version string: "2.18" -> "2". */
 export function majorVersion(v: string): string {
@@ -175,6 +175,12 @@ export const EVENT_RULES: Record<string, EventRule> = {
 			pi_event_type: { kind: "string", enum: PI_EVENT_TYPES },
 			session_file: { kind: "string_or_null" },
 			task_id: { kind: "string_or_null" },
+			// Present only on the "agent_start" lifecycle event: process.uptime()
+			// in ms at session_start, covering CLI launch through extension/MCP/
+			// runtime init. Optional per the validator's presence rule, so it does
+			// not reject historical or non-Pi "agent_start" events that lack it.
+			// Canonical: core/schemas/event-schema.yaml v2.19.
+			startup_duration_ms: { kind: "number", required: false },
 		},
 	},
 	task_boundary: {
