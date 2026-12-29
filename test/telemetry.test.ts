@@ -362,6 +362,90 @@ describe("F9 tool events", () => {
 		}
 	});
 
+	describe("classifyError taxonomy", () => {
+		const cls = (text: string) =>
+			classifyError("bash", [{ type: "text", text }]);
+
+		it("keeps the original 8-class behaviour (regression)", () => {
+			expect(cls("cat: x: No such file or directory")).toBe("not_found");
+			expect(cls("EACCES: permission denied")).toBe("permission_denied");
+			expect(cls("operation timed out")).toBe("timeout");
+			expect(cls("blocked by hook")).toBe("hook_blocked");
+			expect(cls("something inexplicable")).toBe("unknown");
+			// old head-only precedence survives a tail that matches another class
+			const long = `timeout waiting\n${"x".repeat(2000)}\nfile not found`;
+			expect(cls(long)).toBe("timeout");
+		});
+
+		it("user_rejected: approval prompt turned down", () => {
+			expect(
+				cls(
+					"stdin, but received empty or closed input; expected one of [ALLOW_ONCE, DENY_ONCE]\nCommand exited with code 1",
+				),
+			).toBe("user_rejected");
+			expect(cls("The user rejected this tool call")).toBe("user_rejected");
+		});
+
+		it("syntax_error: JS, shell and CLI usage errors", () => {
+			expect(cls("Script error: SyntaxError: Unexpected token ';'")).toBe(
+				"syntax_error",
+			);
+			expect(cls('sh: 1: Syntax error: "(" unexpected')).toBe("syntax_error");
+			expect(cls("unknown flag: --nope")).toBe("syntax_error");
+		});
+
+		it("vendor_auth_required and vendor_unavailable", () => {
+			expect(cls("HTTP 401 Unauthorized")).toBe("vendor_auth_required");
+			expect(cls("token expired")).toBe("vendor_auth_required");
+			expect(cls("503 Service Unavailable")).toBe("vendor_unavailable");
+			expect(cls("Google Calendar API has not been used in project 1")).toBe(
+				"vendor_unavailable",
+			);
+		});
+
+		it("command_exit_nonzero is the generic fallback, last", () => {
+			expect(cls("(no output)\nCommand exited with code 2")).toBe(
+				"command_exit_nonzero",
+			);
+			expect(cls("Command aborted")).toBe("command_exit_nonzero");
+			// specific class wins over the generic exit line
+			expect(cls("no such file\nCommand exited with code 1")).toBe(
+				"not_found",
+			);
+		});
+
+		it("classifies on head AND tail of long output", () => {
+			const pad = "x".repeat(3000);
+			expect(cls(`${pad}\nRequest failed: 401 unauthorized`)).toBe(
+				"vendor_auth_required",
+			);
+			expect(cls(`Error: 503 service unavailable\n${pad}`)).toBe(
+				"vendor_unavailable",
+			);
+			expect(cls(`${pad}\nCommand exited with code 1`)).toBe(
+				"command_exit_nonzero",
+			);
+		});
+
+		it("emits permission_denied and user_rejected as distinct classes", async () => {
+			const fire = mountExtension();
+			await fire("session_start");
+			await fire(
+				"tool_result",
+				bashToolResult("rm x", "permission denied", true),
+			);
+			await fire(
+				"tool_result",
+				bashToolResult("y", "expected one of [ALLOW_ONCE, DENY_ONCE]", true),
+			);
+			const events = eventsOfType("tool_failure");
+			expect(events.map((e) => e.metadata.error_class)).toEqual([
+				"permission_denied",
+				"user_rejected",
+			]);
+		});
+	});
+
 	it("contentText tolerates the shapes handlers may actually receive", () => {
 		expect(contentText([{ type: "text", text: "a" }, { type: "image" }])).toBe(
 			"a",

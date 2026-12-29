@@ -106,6 +106,12 @@ export const ERROR_CLASSES = [
 	"network_error",
 	"hook_blocked",
 	"resource_exhausted",
+	// Registered in core schema v2.21.
+	"command_exit_nonzero",
+	"syntax_error",
+	"vendor_auth_required",
+	"vendor_unavailable",
+	"user_rejected",
 	"unknown",
 ] as const;
 

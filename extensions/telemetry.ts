@@ -236,8 +236,33 @@ export function contentText(content: unknown): string {
 	return parts.join("\n");
 }
 
-export function classifyError(toolName: string, result: unknown): string {
-	const lower = contentText(result).slice(0, 500).toLowerCase();
+/**
+ * Classification window: the first 500 chars (banner / leading error) plus the
+ * last 500 chars (the diagnostic a failing command prints last). Classifying
+ * the head alone left ~75% of live failures "unknown". Short messages are used
+ * whole, so head and tail never double-count.
+ */
+const CLASSIFY_WINDOW = 500;
+
+function classifyText(text: string): string {
+	if (text.length <= CLASSIFY_WINDOW * 2) return text;
+	return `${text.slice(0, CLASSIFY_WINDOW)}
+${text.slice(-CLASSIFY_WINDOW)}`;
+}
+
+/** Tool call the user (or an approval prompt with no taker) turned down. */
+const USER_REJECTED_RE =
+	/deny_once|allow_once|user (rejected|declined|denied|cancel)|rejected by (the )?user|declined by (the )?user|(approval|permission) (was )?(denied|rejected) by/;
+const VENDOR_AUTH_RE =
+	/vendor_auth_required|authentication failed|unauthorized|401|invalid credentials|token expired/;
+const VENDOR_UNAVAILABLE_RE =
+	/vendor_unavailable|service unavailable|50[23]|bad gateway|has not been used in project|api (has not been|is not) (enabled|used)/;
+const SYNTAX_ERROR_RE =
+	/syntax ?error|parse error|unexpected token|is not a valid option|unknown option|invalid option|unrecognized option|illegal option|unknown flag|unknown json field|available fields:|^usage:| usage: /m;
+const COMMAND_EXIT_RE =
+	/command exited with code|exit code [1-9]|exited with status|non-zero|command aborted|aborted/;
+
+function legacyClass(lower: string): string | undefined {
 	if (lower.includes("not found") || lower.includes("no such file"))
 		return "not_found";
 	if (lower.includes("permission") || lower.includes("denied"))
@@ -245,6 +270,33 @@ export function classifyError(toolName: string, result: unknown): string {
 	if (lower.includes("timeout") || lower.includes("timed out"))
 		return "timeout";
 	if (lower.includes("blocked")) return "hook_blocked";
+	return undefined;
+}
+
+/**
+ * Maps a tool failure onto the schema error_class enum (names follow
+ * core/functions/classify-tool-failure.fish). Order is load-bearing: specific
+ * phrases first, the generic non-zero-exit fallback last, because nearly every
+ * failing command ends with "Command exited with code N".
+ *
+ * user_rejected is checked first and is the ONLY class that counts toward
+ * toolsRejected; permission_denied (sandbox/OS refusal) does not.
+ */
+export function classifyError(toolName: string, result: unknown): string {
+	void toolName;
+	const text = contentText(result);
+	const lower = classifyText(text).toLowerCase();
+	if (USER_REJECTED_RE.test(lower)) return "user_rejected";
+	// Legacy four classes: head first, so anything the old head-only classifier
+	// labelled keeps its label; then the tail picks up what the head missed.
+	const legacy =
+		legacyClass(text.slice(0, CLASSIFY_WINDOW).toLowerCase()) ??
+		legacyClass(lower);
+	if (legacy) return legacy;
+	if (VENDOR_AUTH_RE.test(lower)) return "vendor_auth_required";
+	if (VENDOR_UNAVAILABLE_RE.test(lower)) return "vendor_unavailable";
+	if (SYNTAX_ERROR_RE.test(lower)) return "syntax_error";
+	if (COMMAND_EXIT_RE.test(lower)) return "command_exit_nonzero";
 	return "unknown";
 }
 
@@ -1218,7 +1270,7 @@ export default function (pi: ExtensionAPI) {
 			const errorClass = classifyError(toolName, event.content);
 			state.toolErrorCategories[errorClass] =
 				(state.toolErrorCategories[errorClass] || 0) + 1;
-			if (errorClass === "permission_denied") state.toolsRejected++;
+			if (errorClass === "user_rejected") state.toolsRejected++;
 			else state.toolsApproved++;
 			send({
 				...commonFields(),
